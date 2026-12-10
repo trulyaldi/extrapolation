@@ -47,6 +47,34 @@ extrapolate(x, y=None, model="exponential", b_fixed=None, n_fit=None, basis=None
 A single fit returns a `Result` with `value`, `uncertainty`, `decay_rate`, `predict(x)`
 and `plot()`.
 
+## Plotting
+
+Every fit returns a Matplotlib figure:
+
+```python
+result.plot()                        # data, fitted curve, and the limit ± uncertainty
+result.plot_linearized()             # log space: a good fit is a straight line
+res["energy", "power_law"].plot()    # one fit from a table
+
+result.plot().savefig("fit.png", dpi=150)
+```
+
+All three models on one plot:
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.linspace(data["basis"].min(), 2 * data["basis"].max(), 200)
+fig, ax = plt.subplots()
+ax.plot(data["basis"], data["energy"], "ko", label="data")
+for model in ["exponential", "sqrt_exponential", "power_law"]:
+    fit = res["energy", model]
+    ax.plot(x, fit.predict(x), label=f"{model}: {fit.value:.8f}")
+ax.legend()
+plt.show()
+```
+
 ## Excel
 
 The same functions work in Excel: see the
