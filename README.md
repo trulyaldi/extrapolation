@@ -4,32 +4,19 @@
 [![Python](https://img.shields.io/pypi/pyversions/extraplus)](https://pypi.org/project/extraplus/)
 [![License: MIT](https://img.shields.io/pypi/l/extraplus)](https://github.com/trulyaldi/extrapolation/blob/main/LICENSE)
 
-You computed something (an energy, an expectation value) with a growing basis:
-100, 200, 300 … functions. The numbers converge, but you never reach an infinite
-basis. **extraplus estimates where the sequence is heading (the infinite-basis
-limit) and tells you how far off that estimate could be.**
+**Estimate the infinite-basis limit of a converging calculation, with an uncertainty.**
 
-It works from Python, and from Excel through an add-in that has the same functions.
+You ran a calculation with basis sizes 100, 200, 300, … and the energy (or another
+property) slowly converges. Give extraplus the basis sizes and the values, and it
+tells you the value at an infinite basis, plus how far off that estimate could be.
 
 ## Install
-
-You need Python 3.11 or newer.
 
 ```bash
 pip install extraplus
 ```
 
-To install the latest version straight from GitHub instead:
-
-```bash
-pip install git+https://github.com/trulyaldi/extrapolation
-```
-
-This also installs numpy, scipy, pandas and matplotlib. Check that it works:
-
-```bash
-python -c "import extraplus; print(extraplus.__version__)"
-```
+Requires Python 3.11 or newer.
 
 ## Quick start
 
@@ -42,107 +29,180 @@ energy = [-14.6661876127332, -14.6667402339119, -14.6672828224583, -14.667324918
           -14.6673519816691, -14.6673531093866, -14.6673536576132, -14.6673541629258]
 
 result = extrapolate(basis, energy)
-
-print(result.value)         # -14.667354287587385  ← the infinite-basis limit
-print(result.uncertainty)   # 3.2e-07              ← how far off it could be
+print(result.value, "±", result.uncertainty)
 ```
 
-`print(result.summary())` gives everything at once:
-
 ```
-Extrapolation with the exponential model, y = A * exp(-B * x/x_max) + C
-  value (C)        -14.6673542875874
-  uncertainty      3.22e-07
-  decay_rate (B)   8.7326 (fitted)
-  amplitude (A)    0.00114211
-  r2 (linearized)  0.954010
-  points           12 (12 fitted), x_max = 1200
+-14.667354287587385 ± 3.2159761378054196e-07
 ```
 
-## Choosing a model
+That's it. `result.value` is the infinite-basis limit, `result.uncertainty` how far
+off it could be. For a readable overview, use `print(result.summary())`.
 
-extraplus fits `y = A·φ(t) + C`, where `t = x / x_max` and **C is the limit you want**.
-There are three shapes for φ. Pick one by name, or by number as in Excel:
+## Recipes
 
-| `model=` | Number | Fits | Typical use |
-|---|---|---|---|
-| `"exponential"` (default) | 1 | `A·exp(−B·t) + C` | fast, exponential convergence |
-| `"sqrt_exponential"` | 2 | `A·exp(−B·√t) + C` | slower convergence |
-| `"power_law"` | 3 | `A·t^(−B) + C` | slowest convergence |
+The examples below read a CSV file, `results.csv`, with one row per basis size:
 
-Not sure which one fits? Try all three in one call and compare:
+```
+basis,energy,mv
+100,-14.6661876127332,-266.523542606259
+200,-14.6667402339119,-268.195613438747
+...
+1200,-14.6673541629258,-270.56802608585
+```
+
+### Use data from a file
+
+`x` and `y` can be lists, NumPy arrays or pandas columns.
+
+```python
+import pandas as pd
+from extraplus import extrapolate
+
+data = pd.read_csv("results.csv")
+result = extrapolate(data["basis"], data["energy"])
+print(f"{result.value:.10f} ± {result.uncertainty:.1e}")
+```
+
+```
+-14.6673542876 ± 3.2e-07
+```
+
+Empty cells and text (such as a repeated header) are skipped automatically.
+
+### Try a different model
+
+extraplus can assume three different ways of approaching the limit. The default,
+`"exponential"`, suits most cases. Pick another with `model=`:
+
+```python
+extrapolate(data["basis"], data["energy"], model="power_law")
+```
+
+| `model=` | Shorthand | Assumes the values approach the limit… |
+|---|---|---|
+| `"exponential"` (default) | `1` | fastest: `y = C + A·e^(−B·x/x_max)` |
+| `"sqrt_exponential"` | `2` | slower: `y = C + A·e^(−B·√(x/x_max))` |
+| `"power_law"` | `3` | slowest: `y = C + A·(x/x_max)^(−B)` |
+
+**C** is the limit you get back as `result.value`. The shorthand numbers match the
+Excel functions `EXTRAP1`, `EXTRAP2`, `EXTRAP3`.
+
+### Compare all three models at once
 
 ```python
 from extraplus import compare
 
-print(compare(basis, energy))
+print(compare(data["basis"], data["energy"])[["value", "uncertainty", "r2"]])
 ```
 
 ```
-                      value   uncertainty  decay_rate        r2  ...
+                      value   uncertainty        r2
 model
-exponential      -14.667354  3.215976e-07    8.732600  0.954010  ...
-sqrt_exponential -14.667355  5.808009e-07   10.949205  0.979860  ...
-power_law        -14.667355  1.993491e-06    2.878753  0.979385  ...
+exponential      -14.667354  3.215976e-07  0.954010
+sqrt_exponential -14.667355  5.808009e-07  0.979860
+power_law        -14.667355  1.993491e-06  0.979385
 ```
 
-## Options
+If the three values agree within their uncertainties, the result does not depend on
+the model you choose.
+
+### Check that the limit is stable
+
+Fit only the first `n_fit` points and watch the limit settle as points are added:
 
 ```python
-extrapolate(x, y, model="exponential", b_fixed=None, n_fit=None)
+for n in [6, 8, 10, 12]:
+    r = extrapolate(data["basis"], data["energy"], n_fit=n)
+    print(f"{n:2d} points: {r.value:.10f} ± {r.uncertainty:.1e}")
 ```
 
-- **`x`, `y`**: basis sizes and values in the same order. They can be lists, tuples,
-  NumPy arrays or pandas Series. Pairs with a missing (`None`), text or non-finite
-  value are skipped. You need at least 3 usable pairs.
-- **`b_fixed`**: fix the decay rate B to this positive number instead of fitting it.
-  Useful for applying B from the energy fit to another property.
-- **`n_fit`**: fit only the first `n_fit` points (at least 3). Useful for checking
-  whether the limit is stable as more points are added.
+```
+ 6 points: -14.6673455638 ± 1.2e-06
+ 8 points: -14.6673508137 ± 8.5e-07
+10 points: -14.6673533622 ± 5.8e-07
+12 points: -14.6673542876 ± 3.2e-07
+```
 
-`compare(x, y, b_fixed=None, n_fit=None)` takes the same options.
+### Reuse the energy's decay rate for another property
 
-## What you get back
+Other properties are often noisier than the energy. You can fit the energy first and
+fix the decay rate B (`result.decay_rate`) for the other property with `b_fixed=`:
 
-`extrapolate()` returns a `Result`:
+```python
+energy_fit = extrapolate(data["basis"], data["energy"])
+mv = extrapolate(data["basis"], data["mv"], b_fixed=energy_fit.decay_rate / 2)
+print(f"{mv.value:.6f} ± {mv.uncertainty:.1e}")
+```
 
-| Attribute | Meaning |
-|---|---|
-| `value` | C, the extrapolated limit (in the units of y) |
-| `uncertainty` | uncertainty of C; `inf` if the data cannot pin C down |
-| `decay_rate` | B, fitted or equal to `b_fixed` |
-| `amplitude` | A; positive for a decreasing sequence, negative for an increasing one |
-| `r2` | R² of the fit in log space |
-| `model`, `n_points`, `n_fit_used`, `x_max`, `b_fixed` | how the fit was made |
+```
+-270.628442 ± 5.9e-02
+```
 
-And these methods:
+The `/ 2` is for singular properties (MV, delta, prval), which extraplus's research
+engine fits with half the energy's rate. For other properties, pass
+`energy_fit.decay_rate` as it is.
 
-| Method | Does |
-|---|---|
-| `result.summary()` | readable text summary (a string) |
-| `result.to_dict()` | the attributes above as a plain `dict` |
-| `result.predict(1500)` | the fitted curve at a finite basis size, here 1500 (also takes a list or array) |
-| `result.plot()` | Matplotlib figure: data, fitted curve, and C ± uncertainty |
-| `result.plot_linearized()` | Matplotlib figure: the fit in log space with a 95% band |
+### Predict the value at a larger basis
 
-Saving a plot:
+```python
+energy_fit.predict(1500)                 # -14.6673542668355
+energy_fit.predict([1500, 2000, 3000])   # one value per basis size
+```
+
+### Plot the fit
 
 ```python
 import matplotlib.pyplot as plt
 
-fig = result.plot()
-fig.savefig("fit.png", dpi=150)
+fig = energy_fit.plot()             # data, fitted curve, and the limit ± uncertainty
+fig.savefig("energy_fit.png", dpi=150)
 plt.close(fig)
 ```
 
-## When something goes wrong
+`energy_fit.plot_linearized()` shows the fit in log space, where a good fit is a
+straight line.
 
-Input that cannot be fitted raises a `ValueError` with a plain message, for example
-`At least three paired numeric x/y observations are required.` The Excel functions
-show the same messages after `Error: `.
+## Reference
 
-If the fit cannot constrain the limit (uncertainty is infinite), you get a
-`RuntimeWarning` but still receive the result. The functions never print anything.
+### Functions
+
+| Function | Returns |
+|---|---|
+| `extrapolate(x, y, model="exponential", b_fixed=None, n_fit=None)` | a `Result` for one model |
+| `compare(x, y, b_fixed=None, n_fit=None)` | a pandas DataFrame, one row per model |
+
+- **`x`, `y`**: basis sizes and values, in the same order. At least 3 usable pairs.
+- **`model`**: `"exponential"`, `"sqrt_exponential"`, `"power_law"`, or `1`, `2`, `3`.
+- **`b_fixed`**: fix the decay rate B to this positive number instead of fitting it.
+- **`n_fit`**: fit only the first `n_fit` points (at least 3).
+
+### The `Result`
+
+| Attribute | Meaning |
+|---|---|
+| `value` | the infinite-basis limit (C) |
+| `uncertainty` | how far off `value` could be; `inf` if the data cannot pin it down |
+| `decay_rate` | how fast the values converge (B), fitted or equal to `b_fixed` |
+| `amplitude` | the size of the part that vanishes (A) |
+| `r2` | quality of the fit in log space; closer to 1 is better |
+| `model`, `n_points`, `n_fit_used`, `x_max`, `b_fixed` | how the fit was made |
+
+| Method | Returns |
+|---|---|
+| `summary()` | a readable text summary |
+| `to_dict()` | the attributes as a plain `dict` |
+| `predict(x)` | the fitted curve at basis size `x` (a number or a list) |
+| `plot()` | a Matplotlib figure of the fit |
+| `plot_linearized()` | a Matplotlib figure of the fit in log space |
+
+### Errors and warnings
+
+- Input that cannot be fitted raises a `ValueError` with a plain message, for example
+  `At least three paired numeric x/y observations are required.`
+- If the uncertainty is infinite, you get a `RuntimeWarning`, but the result is still
+  returned.
+- `extrapolate()` and `compare()` never print anything.
 
 <details>
 <summary>All error messages</summary>
@@ -160,65 +220,55 @@ If the fit cannot constrain the limit (uncertainty is infinite), you get a
 
 </details>
 
-## Speed
+### Speed
 
-- A fit takes a few milliseconds, and `import extraplus` is quick: matplotlib, pandas
-  and scipy.stats load only when you plot or call `compare()`.
-- Results are cached in memory, like in the Excel add-in. Calling `extrapolate()`
-  or `compare()` again with exactly the same data returns the stored result
-  instantly. The cached result is identical to a fresh fit.
-- `extraplus.cache_info()` shows hits and misses. `extraplus.clear_cache()` empties
-  the cache. To turn it off, set the environment variable `EXTRAPLUS_CACHE=off`
-  before importing. The cache lasts as long as your Python process. Unlike Excel's,
-  it is not saved to disk.
+Results are cached: calling `extrapolate()` or `compare()` again with the same data
+returns the stored result instantly, identical to a fresh fit. The cache lasts while
+Python runs. `extraplus.cache_info()` shows how often it was used,
+`extraplus.clear_cache()` empties it, and the environment variable
+`EXTRAPLUS_CACHE=off` turns it off.
 
 ## Excel
 
-The same functions (`=EXTRAP1(A2:A20, B2:B20)` and friends) are available in Excel
-on Windows through an add-in with a one-click installer. See the
+The same functions are available in Excel on Windows, for example
+`=EXTRAP1(A2:A20, B2:B20)`. See the
 [Excel add-in guide](https://github.com/trulyaldi/extrapolation/blob/main/excel/README.md).
 
-## For research use: the `extraplus` class
+## Research engine
 
-`extrapolate()` is built on the research engine, `from extraplus import extraplus`.
-It takes a pandas DataFrame and fits several models in one run:
+`extrapolate()` is built on the `extraplus` class, which fits all three models on a
+pandas DataFrame in one run and prints its progress:
 
 ```python
 from extraplus import extraplus
 
-fitter = extraplus(df, x_col="Basis Size", y_col="MV")
+fitter = extraplus(data, x_col="basis", y_col="energy")
 fitter.fit_linearized()
 ```
 
-Other arguments: `err_df`, `inf_df` (a known limit and its error, drawn by `plot()` for
-comparison), `b_init`, `n_fit`, and `use_energy_b` (on by default: B comes from a fit of
-the DataFrame's `"Energy"` column, halved for singular properties). The class prints
-progress and works in scaled y units internally.
+For a column other than `"Energy"`, it takes the decay rate from the DataFrame's
+`"Energy"` column automatically (halved for MV, delta and prval). Turn that off with
+`use_energy_b=False`. Other options: `b_init`, `n_fit`, and `inf_df` / `err_df`
+(a known limit and its error, drawn by `fitter.plot()` for comparison).
 
 ## Development
-
-The repository holds the library (`src/extraplus/`), the Excel add-in (`excel/`),
-research notebooks and datasets (`research/`), and the earlier `extrapolator.py`
-(`legacy/`).
 
 ```bash
 git clone https://github.com/trulyaldi/extrapolation
 cd extrapolation
-pip install -e ".[dev]"      # editable install, with pytest
+pip install -e ".[dev]"
 pytest
 ```
 
-Making a release:
+The repository holds the library (`src/extraplus/`), the Excel add-in (`excel/`),
+research notebooks and data (`research/`) and the earlier `extrapolator.py`
+(`legacy/`).
 
-```bash
-python -m build              # creates dist/extraplus-<version>.tar.gz and .whl
-twine check dist/*
-twine upload dist/*          # publishes to PyPI
-```
-
-Building the Excel add-in: see
+**Releasing:** bump `version` in `pyproject.toml`, add an entry to
+[CHANGELOG.md](https://github.com/trulyaldi/extrapolation/blob/main/CHANGELOG.md), commit, then
+push a tag: `git tag -a v0.5.1 -m "extraplus 0.5.1" && git push origin v0.5.1`. The
+GitHub Action tests the package and publishes it to PyPI. Building the Excel add-in:
 [excel/build/README.md](https://github.com/trulyaldi/extrapolation/blob/main/excel/build/README.md).
-Changes between versions: [CHANGELOG.md](https://github.com/trulyaldi/extrapolation/blob/main/CHANGELOG.md).
 
 ## License
 
