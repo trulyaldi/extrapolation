@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.0 (2026-12-10)
+
+Makes the Python package installable with pip and as fast as the Excel add-in.
+Numeric results are unchanged: bit-identical to 0.4.6 on all 1,377 series of
+`research/data` (3 models × default, `b_fixed`, `n_fit`), with the cache on and off.
+
+### Added
+
+- In-memory result cache in the Python API, like the Excel add-in's: `extrapolate()`
+  and `compare()` return the stored `Result` for exactly the same cleaned input
+  (compared bit for bit), model, `b_fixed` and `n_fit`. At most 20,000 results, least
+  recently used out; failed fits are never stored; the `RuntimeWarning` for an
+  infinite uncertainty is still issued on a cache hit. `EXTRAPLUS_CACHE=off` (the
+  switch the add-in reads too) turns it off. Memory only: it lasts for the process.
+- `extraplus.cache_info()` (hits, misses, maxsize, currsize, enabled) and
+  `extraplus.clear_cache()`.
+- MIT license (`LICENSE`).
+- Package metadata for PyPI (description, author, URLs, classifiers, keywords). The
+  source archive contains only the library, its API tests, README and changelog.
+
+### Changed
+
+- `import extraplus` takes about 0.1 s instead of 1 s: matplotlib, pandas and
+  scipy are imported only when they are used (plots, `compare()`, the fit itself).
+  The fit direction is computed with numpy instead of `scipy.stats.kendalltau`
+  (the same sign; scipy is still used for more than 2,000 points).
+- A fit without the cache is about 35% faster (vectorized peak search, fewer
+  repeated reductions); the arithmetic is unchanged.
+- README rewritten as a short guide.
+
 ## 0.4.6 (2026-11-24)
 
 Makes large Excel workbooks robust: results no longer get lost when a workbook is opened
