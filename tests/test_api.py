@@ -16,7 +16,7 @@ from matplotlib.figure import Figure
 
 import extraplus
 from extraplus import Result, compare, extrapolate
-from extraplus import _result, api
+from extraplus import _result, _results, api
 
 MODELS = {1: "exponential", 2: "sqrt_exponential", 3: "power_law"}
 RESULT_KEYS = ["value", "uncertainty", "decay_rate", "amplitude", "r2",
@@ -24,8 +24,8 @@ RESULT_KEYS = ["value", "uncertainty", "decay_rate", "amplitude", "r2",
 
 
 def test_public_names():
-    assert set(extraplus.__all__) == {"extrapolate", "compare", "Result", "extraplus", "__version__",
-                                      "cache_info", "clear_cache", "CacheInfo"}
+    assert set(extraplus.__all__) == {"extrapolate", "compare", "Result", "Results", "extraplus",
+                                      "__version__", "cache_info", "clear_cache", "CacheInfo"}
     assert isinstance(extraplus.__version__, str) and extraplus.__version__
     assert callable(extraplus.extraplus)   # the research engine stays importable
 
@@ -235,7 +235,7 @@ def test_nothing_is_printed(capsys, be_xy):
     assert capsys.readouterr() == ("", "")
 
 
-@pytest.mark.parametrize("module", [api, _result])
+@pytest.mark.parametrize("module", [api, _result, _results])
 def test_docstring_examples(module):
     failures, tried = doctest.testmod(module, optionflags=doctest.ELLIPSIS)
     assert tried > 0 and failures == 0
@@ -316,3 +316,130 @@ def test_import_does_not_load_matplotlib_scipy_stats_or_pandas():
             "print([m for m in ('matplotlib', 'scipy.stats', 'pandas') if m in sys.modules])")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
+
+
+# --- extrapolate() with several models or a table ------------------------------
+
+
+def _table(be_xy):
+    x, y = be_xy
+    return pd.DataFrame({"basis": x, "energy": y, "rising": [-v for v in y],
+                         "empty": [None] * len(x)})
+
+
+def _same(a, b):
+    return json.dumps(a.to_dict()) == json.dumps(b.to_dict()) and \
+        (a._C_scaled, a._A_scaled) == (b._C_scaled, b._A_scaled)
+
+
+@pytest.fixture
+def no_cache(monkeypatch):
+    monkeypatch.setattr(api, "_cache_enabled", False)
+
+
+def test_one_series_and_one_model_still_returns_a_result(be_xy):
+    x, y = be_xy
+    assert isinstance(extrapolate(x, y), Result)
+    assert isinstance(extrapolate(_table(be_xy), y="energy"), Result)
+    assert isinstance(extrapolate(_table(be_xy), "energy", 3), Result)
+
+
+@pytest.mark.parametrize("model, expected", [
+    ("all", list(MODELS.values())),
+    ([3, "exponential", 3], ["power_law", "exponential"]),
+    (["sqrt_exponential"], ["sqrt_exponential"]),
+])
+def test_several_models_give_results_equal_to_single_fits(model, expected, be_xy, no_cache):
+    x, y = be_xy
+    res = extrapolate(x, y, model, 4.0, 8)
+    assert isinstance(res, extraplus.Results) and res.models == expected and res.columns == ["y"]
+    for m in expected:
+        assert _same(res[m], extrapolate(x, y, m, 4.0, 8))
+        assert _same(res["y", m], res[m])
+
+
+def test_a_table_fits_every_column_except_the_first(be_xy, no_cache):
+    x, y = be_xy
+    res = extrapolate(_table(be_xy), model="all")
+    assert res.columns == ["energy", "rising", "empty"] and len(res) == 9
+    assert _same(res["energy", "power_law"], extrapolate(x, y, "power_law"))
+    assert _same(res["rising", 1], extrapolate(x, [-v for v in y], 1))
+    # a column that cannot be fitted is listed, not raised
+    assert res.errors == {("empty", m): "At least three paired numeric x/y observations are required."
+                          for m in MODELS.values()}
+    with pytest.raises(ValueError, match="empty, exponential: At least three"):
+        res["empty", 1]
+    assert dict(res.items()).keys() == {(c, m) for c in ("energy", "rising") for m in MODELS.values()}
+
+
+def test_table_options_basis_y_and_dicts(be_xy):
+    x, y = be_xy
+    table = _table(be_xy)[["energy", "basis", "rising"]]
+    res = extrapolate(table, ["energy", "rising"], basis="basis")
+    assert res.columns == ["energy", "rising"] and res.models == ["exponential"]
+    assert res["energy"] is extrapolate(x, y)
+    assert extrapolate({"basis": x, "energy": y})["energy"] is extrapolate(x, y)
+
+
+def test_to_frame_and_printing(be_xy):
+    res = extrapolate(_table(be_xy), model=[1, 2])
+    frame = res.to_frame()
+    assert list(frame.index.names) == ["column", "model"] and len(frame) == 6
+    assert list(frame.columns) == ["value", "uncertainty", "decay_rate", "amplitude", "r2",
+                                   "n_points", "n_fit_used", "x_max", "b_fixed", "error"]
+    assert frame.loc[("energy", "exponential"), "value"] == res["energy", 1].value
+    assert frame.loc[("energy", "exponential"), "error"] == ""
+    assert math.isnan(frame.loc[("empty", "exponential"), "value"])
+    text = repr(res)
+    assert "energy" in text and "error" in text and "At least three" in text
+    assert "<table" in res._repr_html_()
+
+
+def test_whole_call_errors_raise(be_xy):
+    x, y = be_xy
+    table = _table(be_xy)
+    with pytest.raises(ValueError, match="At least three"):
+        extrapolate([1, 2], [3, 4], model="all")          # one series: its data concerns every model
+    with pytest.raises(ValueError, match="no column 'nope'"):
+        extrapolate(table, "nope")
+    with pytest.raises(ValueError, match="no column 'b'"):
+        extrapolate(table, basis="b")
+    with pytest.raises(ValueError, match="b_fixed must be greater than zero"):
+        extrapolate(table, model="all", b_fixed=-1)
+    with pytest.raises(ValueError, match="n_fit must be at least 3"):
+        extrapolate(table, n_fit=2)
+    with pytest.raises(ValueError, match="model must be"):
+        extrapolate(x, y, model=["exponential", "cubic"])
+    with pytest.raises(TypeError, match="needs y"):
+        extrapolate(x)
+    with pytest.raises(TypeError, match="first argument must be a table"):
+        extrapolate(x, y, basis="basis")
+    with pytest.raises(TypeError, match="y must be a column name"):
+        extrapolate(table, np.asarray(y))
+    with pytest.raises(TypeError, match="y must be a column name"):
+        extrapolate(table, list(y))
+
+
+def test_a_one_column_table_as_x_is_still_the_basis_sizes(be_xy):
+    x, y = be_xy
+    frame = pd.DataFrame({"basis": x, "energy": y})
+    for values in (y, np.asarray(y), frame["energy"], frame[["energy"]]):
+        assert extrapolate(frame[["basis"]], values) is extrapolate(x, y)
+
+
+def test_results_lookup_errors(be_xy):
+    res = extrapolate(_table(be_xy), model="all")
+    with pytest.raises(KeyError, match=r"res\[column, model\]"):
+        res["energy"]                       # several models: the model is needed too
+    with pytest.raises(KeyError, match="No column"):
+        res["nope", 1]
+    with pytest.raises(KeyError, match="was not fitted"):
+        extrapolate(_table(be_xy), model=[1])["energy", 2]
+
+
+def test_results_do_not_warn_but_show_inf(be_xy):
+    x, y = be_xy
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = extrapolate(x[:3], y[:3], model="all")
+    assert all(math.isinf(r.uncertainty) for _, r in res.items())

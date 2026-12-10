@@ -39,6 +39,20 @@ print(result.value, "±", result.uncertainty)
 That's it. `result.value` is the infinite-basis limit, `result.uncertainty` how far
 off it could be. For a readable overview, use `print(result.summary())`.
 
+## One function: `extrapolate()`
+
+Everything goes through `extrapolate()`. What you pass decides what you get:
+
+| You pass | You get |
+|---|---|
+| `extrapolate(basis, values)` | one `Result` |
+| `extrapolate(table)` | a `Results` table: every column, fitted against the first |
+| `extrapolate(table, y="energy")` | one `Result` for that column |
+| `..., model="all"` (or a list of models) | a `Results` table with one row per model |
+
+A `Result` holds one fit (`.value`, `.uncertainty`, `.plot()`, ...). A `Results` prints
+as a table, and `res["mv", "power_law"]` picks one fit out of it as a `Result`.
+
 ## Recipes
 
 The examples below read a CSV file, `results.csv`, with one row per basis size:
@@ -51,33 +65,61 @@ basis,energy,mv
 1200,-14.6673541629258,-270.56802608585
 ```
 
-### Use data from a file
+### Fit a whole file at once
 
-`x` and `y` can be lists, NumPy arrays or pandas columns.
+Pass the table. The first column is taken as the basis sizes, and every other column
+is fitted:
 
 ```python
 import pandas as pd
 from extraplus import extrapolate
 
 data = pd.read_csv("results.csv")
-result = extrapolate(data["basis"], data["energy"])
-print(f"{result.value:.10f} ± {result.uncertainty:.1e}")
+print(extrapolate(data, model="all"))
 ```
 
 ```
--14.6673542876 ± 3.2e-07
+                               value     uncertainty  decay_rate           r2
+column model
+energy exponential      -14.66735429 3.215976138e-07  8.73259972 0.9540101693
+       sqrt_exponential -14.66735451 5.808008827e-07 10.94920511 0.9798602164
+       power_law         -14.6673555 1.993491401e-06  2.87875265  0.979384504
+mv     exponential       -270.595019   0.04825083359 5.821375755 0.9334482684
+       sqrt_exponential -270.6280773   0.07833073732 6.428582102 0.9622860123
+       power_law        -270.7388752     0.189533578 1.421496175 0.9726670964
 ```
 
-Empty cells and text (such as a repeated header) are skipped automatically.
+Options for tables:
 
-### Try a different model
+- `y="energy"` fits one column (and returns a `Result`); `y=["energy", "mv"]` fits a few.
+- `basis="Basis Size"` names the basis column when it is not the first.
+- A dict of lists works as well as a DataFrame: `extrapolate({"basis": [...], "energy": [...]})`.
+- Empty cells and text are skipped. A column that cannot be fitted (empty, constant)
+  shows its error in the table, and the others are still fitted.
 
-extraplus can assume three different ways of approaching the limit. The default,
-`"exponential"`, suits most cases. Pick another with `model=`:
+### Work with one fit
 
 ```python
-extrapolate(data["basis"], data["energy"], model="power_law")
+res = extrapolate(data, model="all")
+fit = res["mv", "power_law"]        # or: extrapolate(data, y="mv", model="power_law")
+
+fit.value, fit.uncertainty          # (-270.7388752108685, 0.18953357795332348)
+fit.predict(1500)                   # the fitted curve at a larger basis
+fit.plot()                          # a Matplotlib figure
 ```
+
+When the table has a single column or a single model, one key is enough:
+`res["power_law"]` or `res["mv"]`.
+
+### Save the results
+
+```python
+res.to_frame().to_csv("limits.csv")   # every column of the fit, one row per (column, model)
+```
+
+### Choose the model
+
+`model=` takes one model, a list, or `"all"`:
 
 | `model=` | Shorthand | Assumes the values approach the limit… |
 |---|---|---|
@@ -85,27 +127,9 @@ extrapolate(data["basis"], data["energy"], model="power_law")
 | `"sqrt_exponential"` | `2` | slower: `y = C + A·e^(−B·√(x/x_max))` |
 | `"power_law"` | `3` | slowest: `y = C + A·(x/x_max)^(−B)` |
 
-**C** is the limit you get back as `result.value`. The shorthand numbers match the
-Excel functions `EXTRAP1`, `EXTRAP2`, `EXTRAP3`.
-
-### Compare all three models at once
-
-```python
-from extraplus import compare
-
-print(compare(data["basis"], data["energy"])[["value", "uncertainty", "r2"]])
-```
-
-```
-                      value   uncertainty        r2
-model
-exponential      -14.667354  3.215976e-07  0.954010
-sqrt_exponential -14.667355  5.808009e-07  0.979860
-power_law        -14.667355  1.993491e-06  0.979385
-```
-
-If the three values agree within their uncertainties, the result does not depend on
-the model you choose.
+**C** is the limit you get back as `value`. The shorthand numbers match the Excel
+functions `EXTRAP1`, `EXTRAP2`, `EXTRAP3`. If the models agree within their
+uncertainties, the result does not depend on the model you choose.
 
 ### Check that the limit is stable
 
@@ -113,7 +137,7 @@ Fit only the first `n_fit` points and watch the limit settle as points are added
 
 ```python
 for n in [6, 8, 10, 12]:
-    r = extrapolate(data["basis"], data["energy"], n_fit=n)
+    r = extrapolate(data, y="energy", n_fit=n)
     print(f"{n:2d} points: {r.value:.10f} ± {r.uncertainty:.1e}")
 ```
 
@@ -126,12 +150,12 @@ for n in [6, 8, 10, 12]:
 
 ### Reuse the energy's decay rate for another property
 
-Other properties are often noisier than the energy. You can fit the energy first and
-fix the decay rate B (`result.decay_rate`) for the other property with `b_fixed=`:
+Other properties are often noisier than the energy. Fit the energy first, then fix the
+decay rate B for the other property with `b_fixed=`:
 
 ```python
-energy_fit = extrapolate(data["basis"], data["energy"])
-mv = extrapolate(data["basis"], data["mv"], b_fixed=energy_fit.decay_rate / 2)
+energy = extrapolate(data, y="energy")
+mv = extrapolate(data, y="mv", b_fixed=energy.decay_rate / 2)
 print(f"{mv.value:.6f} ± {mv.uncertainty:.1e}")
 ```
 
@@ -141,43 +165,38 @@ print(f"{mv.value:.6f} ± {mv.uncertainty:.1e}")
 
 The `/ 2` is for singular properties (MV, delta, prval), which extraplus's research
 engine fits with half the energy's rate. For other properties, pass
-`energy_fit.decay_rate` as it is.
-
-### Predict the value at a larger basis
-
-```python
-energy_fit.predict(1500)                 # -14.6673542668355
-energy_fit.predict([1500, 2000, 3000])   # one value per basis size
-```
+`energy.decay_rate` as it is.
 
 ### Plot the fit
 
 ```python
 import matplotlib.pyplot as plt
 
-fig = energy_fit.plot()             # data, fitted curve, and the limit ± uncertainty
+fig = energy.plot()                 # data, fitted curve, and the limit ± uncertainty
 fig.savefig("energy_fit.png", dpi=150)
 plt.close(fig)
 ```
 
-`energy_fit.plot_linearized()` shows the fit in log space, where a good fit is a
-straight line.
+`energy.plot_linearized()` shows the fit in log space, where a good fit is a straight
+line.
 
 ## Reference
 
-### Functions
+### `extrapolate(x, y=None, model="exponential", b_fixed=None, n_fit=None, *, basis=None)`
 
-| Function | Returns |
-|---|---|
-| `extrapolate(x, y, model="exponential", b_fixed=None, n_fit=None)` | a `Result` for one model |
-| `compare(x, y, b_fixed=None, n_fit=None)` | a pandas DataFrame, one row per model |
-
-- **`x`, `y`**: basis sizes and values, in the same order. At least 3 usable pairs.
-- **`model`**: `"exponential"`, `"sqrt_exponential"`, `"power_law"`, or `1`, `2`, `3`.
+- **`x`**: the basis sizes (list, array, pandas Series), or a table (DataFrame or dict).
+- **`y`**: the values, in the same order as `x`. For a table: a column name, a list of
+  names, or nothing (every column except the basis column).
+- **`model`**: `"exponential"`, `"sqrt_exponential"`, `"power_law"`, or `1`, `2`, `3`;
+  `"all"`, or a list of these.
 - **`b_fixed`**: fix the decay rate B to this positive number instead of fitting it.
 - **`n_fit`**: fit only the first `n_fit` points (at least 3).
+- **`basis`**: for a table, the name of the basis column (default: the first column).
 
-### The `Result`
+At least 3 usable (x, y) pairs are needed per fit. Returns a `Result` for one series
+and one model, otherwise a `Results`.
+
+### `Result`: one fit
 
 | Attribute | Meaning |
 |---|---|
@@ -196,12 +215,25 @@ straight line.
 | `plot()` | a Matplotlib figure of the fit |
 | `plot_linearized()` | a Matplotlib figure of the fit in log space |
 
+### `Results`: several fits
+
+| Use | Gives |
+|---|---|
+| `print(res)` | a table of value, uncertainty, decay rate and r² (and errors, if any) |
+| `res["mv", "power_law"]` | one `Result` (the model can also be `1`, `2`, `3`) |
+| `res.to_frame()` | a pandas DataFrame with every attribute, one row per (column, model) |
+| `res.items()` | `((column, model), Result)` pairs, for loops |
+| `res.errors` | `{(column, model): message}` for the fits that failed |
+
+`compare(x, y)` from earlier versions still works: a pandas DataFrame of all three
+models, indexed by model. `extrapolate(..., model="all")` replaces it.
+
 ### Errors and warnings
 
 - Input that cannot be fitted raises a `ValueError` with a plain message, for example
   `At least three paired numeric x/y observations are required.`
-- If the uncertainty is infinite, you get a `RuntimeWarning`, but the result is still
-  returned.
+- If the uncertainty of a `Result` is infinite, you get a `RuntimeWarning`, but the
+  result is still returned. A `Results` table simply shows `inf`.
 - `extrapolate()` and `compare()` never print anything.
 
 <details>
@@ -222,7 +254,7 @@ straight line.
 
 ### Speed
 
-Results are cached: calling `extrapolate()` or `compare()` again with the same data
+Fits are cached: calling `extrapolate()` again with the same data
 returns the stored result instantly, identical to a fresh fit. The cache lasts while
 Python runs. `extraplus.cache_info()` shows how often it was used,
 `extraplus.clear_cache()` empties it, and the environment variable

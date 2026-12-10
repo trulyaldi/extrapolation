@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.0 (2026-12-10)
+
+One function for everything: `extrapolate()` now also fits several models and whole
+tables. Existing calls work as before and give the same numbers.
+
+### Added
+
+- `extrapolate(x, y, model="all")` or `model=[...]`: several models in one call.
+- `extrapolate(table)`: a pandas DataFrame or a dict of columns. The first column (or
+  `basis=`) holds the basis sizes; every other column is fitted, or only those named
+  by `y=` (a name or a list).
+- `Results`, returned for several columns or models: prints as a table,
+  `res[column, model]` gives one `Result` (`res[model]` or `res[column]` when the other
+  is unique), plus `to_frame()`, `items()` and `errors`. In a table, a column that
+  cannot be fitted is listed with its error instead of stopping the call; a `Results`
+  shows an infinite uncertainty as `inf` without a `RuntimeWarning`.
+- The return type depends only on the arguments: one series and one model give a
+  `Result`, anything else a `Results`. `compare()` is unchanged.
+
 ## 0.5.0 (2026-12-10)
 
 Makes the Python package installable with pip and as fast as the Excel add-in.
