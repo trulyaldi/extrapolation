@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 (2026-12-10)
+
+Documentation only: a shorter README (install, usage, options). The code is
+unchanged from 0.6.0.
+
 ## 0.6.0 (2026-12-10)
 
 One function for everything: `extrapolate()` now also fits several models and whole
