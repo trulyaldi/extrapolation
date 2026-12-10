@@ -6,12 +6,17 @@
 #
 # Release: bump `version` in pyproject.toml, add a CHANGELOG entry, commit, then
 #   git tag -a v0.5.1 -m "extraplus 0.5.1" && git push origin v0.5.1
+#
+# Dry run: Actions > Publish to PyPI > Run workflow (or `gh workflow run publish.yml`)
+# checks that PyPI accepts this workflow as a trusted publisher: it obtains an upload
+# token the same way the publish job does, then discards it.  Nothing is uploaded.
 
 name: Publish to PyPI
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:   # dry run of the trusted-publisher login only
 
 permissions:
   contents: read
@@ -19,6 +24,7 @@ permissions:
 jobs:
   build:
     name: Test and build
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,3 +73,30 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  verify:
+    name: Dry run - check the trusted publisher (no upload)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi   # the same environment as publish, which the trusted publisher names
+    permissions:
+      id-token: write
+    steps:
+      - name: Exchange a GitHub OIDC token for a PyPI upload token, then discard it
+        run: |
+          set -euo pipefail
+          audience=$(curl -fsS https://pypi.org/_/oidc/audience | jq -r .audience)
+          oidc=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+                 "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience}" | jq -r .value)
+          echo "::add-mask::${oidc}"
+          response=$(curl -sS -X POST https://pypi.org/_/oidc/mint-token \
+                     -H "Content-Type: application/json" -d "{\"token\": \"${oidc}\"}")
+          if [ "$(echo "${response}" | jq -r '.success // false')" = "true" ]; then
+            echo "::add-mask::$(echo "${response}" | jq -r .token)"
+            echo "PyPI accepted this workflow as a trusted publisher. Token discarded; nothing uploaded."
+          else
+            echo "::error::PyPI rejected the trusted-publisher login."
+            echo "${response}" | jq '{message, errors}'
+            exit 1
+          fi
