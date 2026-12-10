@@ -1,5 +1,9 @@
 # extraplus
 
+[![PyPI](https://img.shields.io/pypi/v/extraplus)](https://pypi.org/project/extraplus/)
+[![Python](https://img.shields.io/pypi/pyversions/extraplus)](https://pypi.org/project/extraplus/)
+[![License: MIT](https://img.shields.io/pypi/l/extraplus)](https://github.com/trulyaldi/extrapolation/blob/main/LICENSE)
+
 You computed something (an energy, an expectation value) with a growing basis:
 100, 200, 300 … functions. The numbers converge, but you never reach an infinite
 basis. **extraplus estimates where the sequence is heading (the infinite-basis
