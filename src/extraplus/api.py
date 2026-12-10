@@ -4,19 +4,28 @@ Extrapolate a sequence y(x) to x -> infinity: the public functions.
 The fitting itself is done by the research engine, the ``extraplus`` class
 (extrap.py); this module validates the input, runs one model, and returns the
 result in the units of y.  The Excel functions call these same functions.
+
+Results are cached in memory, like the Excel add-in's result cache: a fit is
+reused only for exactly the same cleaned input (compared bit for bit), model,
+b_fixed and n_fit, so a cached result is identical to computing it again.
 """
 
 from __future__ import annotations
 
 import math
+import os
+import threading
 import warnings
+from collections import OrderedDict
 from contextlib import redirect_stdout
 from io import StringIO
-from typing import Literal, Optional, Union
+from typing import TYPE_CHECKING, Literal, NamedTuple, Optional, Union
 
 import numpy as np
-import pandas as pd
 from numpy.typing import ArrayLike
+
+if TYPE_CHECKING:   # pandas is imported only by compare()
+    import pandas as pd
 
 from ._result import Result
 from ._validation import MODELS, clean_xy, model_name, optional_b_fixed, optional_n_fit
@@ -27,6 +36,46 @@ Model = Union[ModelName, Literal[1, 2, 3]]
 
 _X_COL = "__x__"
 _Y_COL = "__y__"
+
+# Result cache.  EXTRAPLUS_CACHE=off (also 0/false/no), the switch the Excel
+# add-in reads too, turns it off for the process.
+_CACHE_MAXSIZE = 20_000
+_cache: OrderedDict = OrderedDict()
+_cache_lock = threading.Lock()
+_cache_stats = {"hits": 0, "misses": 0}
+_cache_enabled = os.environ.get("EXTRAPLUS_CACHE", "on").strip().lower() not in ("off", "0", "false", "no")
+
+
+class CacheInfo(NamedTuple):
+    """Counters of the in-memory result cache, as returned by :func:`cache_info`."""
+
+    hits: int
+    misses: int
+    maxsize: int
+    currsize: int
+    enabled: bool
+
+
+def cache_info() -> CacheInfo:
+    """
+    Hits, misses and size of the in-memory result cache.
+
+    Every successful fit is kept (up to ``maxsize``, least recently used out)
+    and returned again for exactly the same input, so repeated or overlapping
+    calls (for example :func:`compare` after :func:`extrapolate`) do not refit.
+    Set the environment variable ``EXTRAPLUS_CACHE=off`` before importing
+    extraplus to turn the cache off.
+    """
+    with _cache_lock:
+        return CacheInfo(_cache_stats["hits"], _cache_stats["misses"], _CACHE_MAXSIZE,
+                         len(_cache), _cache_enabled)
+
+
+def clear_cache() -> None:
+    """Empty the in-memory result cache and reset its counters."""
+    with _cache_lock:
+        _cache.clear()
+        _cache_stats["hits"] = _cache_stats["misses"] = 0
 
 
 def extrapolate(
@@ -141,6 +190,8 @@ def compare(
     >>> list(table.columns[:3])
     ['value', 'uncertainty', 'decay_rate']
     """
+    import pandas as pd
+
     x_clean, y_clean, fixed_b, n_fit_value = _prepare(x, y, b_fixed, n_fit)
     rows = [_fit(x_clean, y_clean, model, fixed_b, n_fit_value).to_dict() for model in MODELS]
     return pd.DataFrame(rows).set_index("model")
@@ -152,6 +203,29 @@ def _prepare(x, y, b_fixed, n_fit):
     return x_clean, y_clean, optional_b_fixed(b_fixed), optional_n_fit(n_fit, len(x_clean))
 
 
+class _Column:
+    """One column of _Columns: what extraplus reads from a pandas Series."""
+
+    __slots__ = ("values",)
+
+    def __init__(self, values: np.ndarray):
+        self.values = values
+
+    def to_numpy(self, dtype=None) -> np.ndarray:
+        return np.asarray(self.values, dtype=dtype)
+
+
+class _Columns(dict):
+    """
+    The x and y columns in the form extraplus reads a DataFrame (``df[col].to_numpy()``,
+    ``df.columns``), without the cost of importing pandas and building one per fit.
+    """
+
+    @property
+    def columns(self):
+        return self.keys()
+
+
 def _solve(x: np.ndarray, y: np.ndarray, model: str, b_fixed, n_fit) -> extraplus:
     """
     Run ``model`` through the extraplus engine on validated input and return the
@@ -160,7 +234,7 @@ def _solve(x: np.ndarray, y: np.ndarray, model: str, b_fixed, n_fit) -> extraplu
     ``use_energy_b=False`` is deliberate: B from another property is passed
     explicitly as ``b_fixed``.  Everything extraplus prints is discarded.
     """
-    df = pd.DataFrame({_X_COL: x, _Y_COL: y})
+    df = _Columns({_X_COL: _Column(x), _Y_COL: _Column(y)})
 
     with redirect_stdout(StringIO()):
         solver = extraplus(
@@ -190,6 +264,45 @@ def _solve(x: np.ndarray, y: np.ndarray, model: str, b_fixed, n_fit) -> extraplu
 
 
 def _fit(x: np.ndarray, y: np.ndarray, model: str, b_fixed, n_fit) -> Result:
+    """
+    The Result for validated input, from the cache or fitted now.  The warning
+    for a non-finite uncertainty is issued here, so a cached result warns too.
+    """
+    result = _cached_fit(x, y, model, b_fixed, n_fit)
+    if not math.isfinite(result.uncertainty):
+        warnings.warn(
+            f"The uncertainty of the {model} extrapolation is not finite: the fit "
+            "does not constrain C, so treat the value with caution.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+    return result
+
+
+def _cached_fit(x: np.ndarray, y: np.ndarray, model: str, b_fixed, n_fit) -> Result:
+    if not _cache_enabled:
+        return _compute(x, y, model, b_fixed, n_fit)
+
+    # x and y are float64 arrays: their bytes tell apart 0.0 and -0.0, which == does not.
+    key = (model, x.tobytes(), y.tobytes(), b_fixed, n_fit)
+    with _cache_lock:
+        result = _cache.get(key)
+        if result is not None:
+            _cache.move_to_end(key)
+            _cache_stats["hits"] += 1
+            return result
+        _cache_stats["misses"] += 1
+
+    result = _compute(x, y, model, b_fixed, n_fit)   # a failed fit raises and is not stored
+
+    with _cache_lock:
+        _cache[key] = result
+        while len(_cache) > _CACHE_MAXSIZE:
+            _cache.popitem(last=False)
+    return result
+
+
+def _compute(x: np.ndarray, y: np.ndarray, model: str, b_fixed, n_fit) -> Result:
     """Fit validated input and convert the scaled extraplus results to the units of y."""
     solver = _solve(x, y, model, b_fixed, n_fit)
     result = solver.results[model]
@@ -205,7 +318,7 @@ def _fit(x: np.ndarray, y: np.ndarray, model: str, b_fixed, n_fit) -> Result:
     else:
         raise ValueError("extraplus did not produce sigma_C uncertainty.")
 
-    fitted = Result(
+    return Result(
         value=float(solver.y_min + solver.y_range * C_scaled),
         uncertainty=float(solver.y_range * sigma_C_scaled),
         decay_rate=float(result["B"]),
@@ -223,12 +336,3 @@ def _fit(x: np.ndarray, y: np.ndarray, model: str, b_fixed, n_fit) -> Result:
         _y_min=float(solver.y_min),
         _y_range=float(solver.y_range),
     )
-
-    if not math.isfinite(fitted.uncertainty):
-        warnings.warn(
-            f"The uncertainty of the {model} extrapolation is not finite: the fit "
-            "does not constrain C, so treat the value with caution.",
-            RuntimeWarning,
-            stacklevel=3,
-        )
-    return fitted

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import numpy as np
-from matplotlib.figure import Figure
 from numpy.typing import ArrayLike
+
+if TYPE_CHECKING:   # matplotlib is imported only when a plot is drawn
+    from matplotlib.figure import Figure
 
 from ._validation import targets
 from .extrap import extraplus
@@ -185,7 +187,7 @@ class Result:
         """
         return {name: getattr(self, name) for name in _PUBLIC_FIELDS}
 
-    def plot(self) -> Figure:
+    def plot(self) -> "Figure":
         """
         Plot the data, the fitted curve out to 1.5 x_max, and C +- uncertainty.
 
@@ -215,7 +217,7 @@ class Result:
         solver = self._solver()
         return _plotting.fit_figure(solver, self.model, np.asarray(self._x), np.asarray(self._y))
 
-    def plot_linearized(self) -> Figure:
+    def plot_linearized(self) -> "Figure":
         """
         Plot the fit in linearized space, ln|y - C| against the model's
         transformed x, with its 95% confidence band.

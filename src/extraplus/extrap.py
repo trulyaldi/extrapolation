@@ -1,7 +1,11 @@
 import numpy as np
-import matplotlib.pyplot as plt
-from scipy.stats import kendalltau
-from scipy.optimize import minimize_scalar, brentq
+
+# scipy.optimize and matplotlib are imported where they are used: importing
+# them costs most of the package's import time, and plotting is optional.
+
+# Above this many points the direction comes from scipy's O(n log n) Kendall tau
+# instead of the O(n^2) pair matrix below.
+_PAIRWISE_DIRECTION_MAX = 2000
 
 
 
@@ -58,8 +62,19 @@ class extraplus:
         print(f"Trend is increasing: {self.is_increasing}")
 
     def _determine_direction(self):
-        tau, _ = kendalltau(self.raw_x, self.raw_y)
-        return bool(tau > 0)
+        # Increasing when Kendall's tau is positive.  The sign of tau is the sign of
+        # (concordant - discordant pairs), so it is computed exactly, without
+        # scipy.stats; like tau, it gives False for a NaN, a constant x or y, or a tie.
+        x, y = self.raw_x, self.raw_y
+        if len(x) > _PAIRWISE_DIRECTION_MAX:
+            from scipy.stats import kendalltau
+            tau, _ = kendalltau(x, y)
+            return bool(tau > 0)
+        if len(x) < 2 or np.isnan(x).any() or np.isnan(y).any():
+            return False
+        dx = np.sign(x[:, None] - x[None, :])
+        dy = np.sign(y[:, None] - y[None, :])
+        return bool(np.sum(dx * dy) > 0)
 
 
 
@@ -171,7 +186,10 @@ class extraplus:
     # Single-C linear fit
     # ------------------------------------------------------------------
 
-    def _fit_for_C(self, C, tx, fixed_b=None):
+    def _fit_for_C(self, C, tx, fixed_b=None, tx_full_span=None):
+        # tx_full_span: tx.max() - tx.min(), passed by _search_C, which calls this
+        # many times with the same tx.  Method reductions (a.sum()) instead of
+        # np.sum(a) only skip numpy's dispatch: the arithmetic is the same.
         y = self.raw_y
         diff = (C - y) if self.is_increasing else (y - C)
 
@@ -181,7 +199,8 @@ class extraplus:
         tx_v       = tx[valid_mask]
 
         # 2. SPAN VALIDATION: Ensure surviving points still describe the curve
-        tx_full_span  = tx.max() - tx.min()
+        if tx_full_span is None:
+            tx_full_span = tx.max() - tx.min()
         tx_valid_span = tx_v.max() - tx_v.min() if len(tx_v) > 1 else 0.0
         
         if tx_valid_span < 0.5 * tx_full_span: ############# HARD-CODED
@@ -197,7 +216,9 @@ class extraplus:
             intercept = float((ln_diff - slope * tx_v).mean())
             ln_pred   = intercept + slope * tx_v
         else:
-            X = np.column_stack([np.ones(len(tx_v)), tx_v])
+            X = np.empty((len(tx_v), 2))
+            X[:, 0] = 1.0
+            X[:, 1] = tx_v
             try:
                 coeffs, *_ = np.linalg.lstsq(X, ln_diff, rcond=None)
             except np.linalg.LinAlgError:
@@ -206,7 +227,7 @@ class extraplus:
             ln_pred = X @ coeffs
 
         if fixed_b is None:
-            tx_range  = max(tx_v.max() - tx_v.min(), 1e-12) 
+            tx_range  = max(tx_valid_span, 1e-12)
             min_slope = -1e-3 / tx_range 
             if slope > min_slope:
                 return -np.inf, 0.0, 0.0, False
@@ -214,14 +235,15 @@ class extraplus:
         # 4. LOG-SPACE R^2 EVALUATION
         # We MUST evaluate candidates in log-space so the grid search ranks them 
         # based on tail-convergence accuracy rather than just head-magnitude accuracy.
-        ss_res = float(np.sum((ln_diff - ln_pred) ** 2))
-        ss_tot = float(np.sum((ln_diff - ln_diff.mean()) ** 2))
+        ss_res = float(((ln_diff - ln_pred) ** 2).sum())
+        ss_tot = float(((ln_diff - ln_diff.mean()) ** 2).sum())
         r2_log = 1.0 - ss_res / ss_tot if ss_tot > 1e-15 else 0.0
 
         return r2_log, intercept, slope, True
 
 
     def _search_C(self, tx, fixed_b=None, n_coarse=1250, xtol=1e-15, polish=True):
+        from scipy.optimize import minimize_scalar
 
         y = self.raw_y
     
@@ -247,8 +269,10 @@ class extraplus:
         self._best_C_track = (-np.inf, C_of_s(s_grid[0]), 0.0, 0.0)
         PENALTY = 1e30
     
+        tx_full_span = float(tx.max() - tx.min())
+
         def neg_r2(s):                                # scalar objective for Brent
-            r2, intercept, slope, valid = self._fit_for_C(C_of_s(s), tx, fixed_b)
+            r2, intercept, slope, valid = self._fit_for_C(C_of_s(s), tx, fixed_b, tx_full_span)
             if not valid:
                 return PENALTY
             if r2 > self._best_C_track[0]:
@@ -257,7 +281,6 @@ class extraplus:
     
         # --- 1. coarse pass: ONE vectorised evaluation over the whole grid -----
         C_grid       = C_of_s(s_grid)
-        tx_full_span = float(tx.max() - tx.min())
         r2_grid      = self._coarse_scan(C_grid, tx, fixed_b, tx_full_span)
     
         # seed the tracker with the coarse-best point (exact lstsq coeffs)
@@ -268,15 +291,13 @@ class extraplus:
                 self._best_C_track = (r2b, C_grid[bi], icb, slb)
     
         # --- 2. rank up to 3 strongest local maxima ----------------------------
-        local_maxima = [
-            i for i in range(1, n_coarse - 1)
-            if r2_grid[i] > r2_grid[i - 1]
-            and r2_grid[i] > r2_grid[i + 1]
-            and np.isfinite(r2_grid[i])
-        ]
-        if local_maxima:
-            local_maxima = sorted(local_maxima, key=lambda j: r2_grid[j],
-                                reverse=True)[:3]
+        mid = r2_grid[1:-1]
+        peaks = np.flatnonzero((mid > r2_grid[:-2]) & (mid > r2_grid[2:])
+                               & np.isfinite(mid)) + 1
+        if peaks.size:
+            # strongest first; equal values keep their grid order
+            order = np.argsort(-r2_grid[peaks], kind="stable")
+            local_maxima = [int(i) for i in peaks[order][:3]]
         elif np.any(np.isfinite(r2_grid)):
             finite = np.where(np.isfinite(r2_grid), r2_grid, -np.inf)
             local_maxima = [int(np.argmax(finite))]
@@ -313,6 +334,7 @@ class extraplus:
     
     
     def _polish_s(self, neg_r2, s0, s_lo, s_hi):
+        from scipy.optimize import brentq
 
         f = lambda s: -neg_r2(s)                 # = +r2 (the quantity to maximise)
         h = max(abs(s0), 1.0) * (np.finfo(float).eps ** (1.0 / 3.0))
@@ -608,6 +630,8 @@ class extraplus:
         return self.results
 
     def plot(self, truth_val=None):
+        import matplotlib.pyplot as plt
+
         if truth_val is None:
             truth_val = self.truth_val
         if not self.results:
@@ -773,6 +797,8 @@ class extraplus:
             fit all points fall exactly on the line; deviations reveal where the
             model struggles.
             """
+            import matplotlib.pyplot as plt
+
             if not self.results:
                 raise RuntimeError("No results found. Run fit_linearized() first.")
 

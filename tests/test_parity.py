@@ -90,7 +90,9 @@ def test_error_texts_equal_the_api_message(n, x, y, args):
 
 class _Pictures:
     def add(self, fig, **kwargs):
-        self.fig = fig
+        # Draw now: the UDF closes the figure after inserting it, and a closed
+        # figure has no drawing canvas in recent Matplotlib.
+        self.pixels = _pixels(fig)
 
 
 def _pixels(fig):
@@ -107,6 +109,6 @@ def test_plot_udfs_draw_the_api_figure(n, suffix, method, be_xy):
     getattr(extrapolation, f"EXTRAP{n}_PLOT{suffix}")(column(x), column(y), caller, None, 6)
     fig = getattr(extrapolate(x, y, MODELS[n], n_fit=6), method)()
     try:
-        assert np.array_equal(_pixels(caller.sheet.pictures.fig), _pixels(fig))
+        assert np.array_equal(caller.sheet.pictures.pixels, _pixels(fig))
     finally:
         plt.close(fig)

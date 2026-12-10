@@ -24,7 +24,8 @@ RESULT_KEYS = ["value", "uncertainty", "decay_rate", "amplitude", "r2",
 
 
 def test_public_names():
-    assert set(extraplus.__all__) == {"extrapolate", "compare", "Result", "extraplus", "__version__"}
+    assert set(extraplus.__all__) == {"extrapolate", "compare", "Result", "extraplus", "__version__",
+                                      "cache_info", "clear_cache", "CacheInfo"}
     assert isinstance(extraplus.__version__, str) and extraplus.__version__
     assert callable(extraplus.extraplus)   # the research engine stays importable
 
@@ -238,3 +239,80 @@ def test_nothing_is_printed(capsys, be_xy):
 def test_docstring_examples(module):
     failures, tried = doctest.testmod(module, optionflags=doctest.ELLIPSIS)
     assert tried > 0 and failures == 0
+
+
+# --- in-memory result cache --------------------------------------------------
+
+
+def test_cache_returns_the_same_result_without_refitting(be_xy, monkeypatch):
+    x, y = be_xy
+    extraplus.clear_cache()
+    first = extrapolate(x, y, 2)
+    calls = []
+    monkeypatch.setattr(api, "_compute", lambda *a: calls.append(a))
+    again = extrapolate(list(x), list(y), "sqrt_exponential")
+    assert again is first and not calls
+    info = extraplus.cache_info()
+    assert (info.hits, info.misses, info.currsize) == (1, 1, 1)
+
+
+def test_cache_matches_an_uncached_fit_bit_for_bit(be_xy, monkeypatch):
+    x, y = be_xy
+    extraplus.clear_cache()
+    cached = [extrapolate(x, y, n, *args) for n in MODELS for args in [(), (5.0,), (None, 6)]]
+    monkeypatch.setattr(api, "_cache_enabled", False)
+    fresh = [extrapolate(x, y, n, *args) for n in MODELS for args in [(), (5.0,), (None, 6)]]
+    assert extraplus.cache_info().hits == 0
+    for a, b in zip(cached, fresh):
+        assert a is not b
+        assert json.dumps(a.to_dict()) == json.dumps(b.to_dict())
+        assert (a._C_scaled, a._A_scaled) == (b._C_scaled, b._A_scaled)
+
+
+def test_cache_tells_apart_negative_zero():
+    extraplus.clear_cache()
+    a = extrapolate([1.0, 2.0, 3.0, 4.0], [0.0, -1.0, -1.5, -1.7])
+    b = extrapolate([1.0, 2.0, 3.0, 4.0], [-0.0, -1.0, -1.5, -1.7])
+    assert a is not b and extraplus.cache_info().misses == 2
+
+
+def test_cached_result_still_warns(be_xy):
+    x, y = be_xy
+    extraplus.clear_cache()
+    for _ in range(2):
+        with pytest.warns(RuntimeWarning, match="not finite"):
+            extrapolate(x[:3], y[:3])
+    assert extraplus.cache_info().hits == 1
+
+
+def test_compare_reuses_cached_fits(be_xy):
+    x, y = be_xy
+    extraplus.clear_cache()
+    extrapolate(x, y, 1)
+    compare(x, y)
+    assert extraplus.cache_info()[:2] == (1, 3)
+
+
+def test_failed_fits_are_not_cached():
+    extraplus.clear_cache()
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            extrapolate([1, 2], [3, 4])
+    assert extraplus.cache_info().currsize == 0
+
+
+def test_cache_is_bounded(monkeypatch):
+    extraplus.clear_cache()
+    monkeypatch.setattr(api, "_CACHE_MAXSIZE", 2)
+    for shift in range(4):
+        extrapolate([1, 2, 3, 4], [4.0 + shift, 3.0, 2.5, 2.25])
+    assert extraplus.cache_info().currsize == 2
+
+
+def test_import_does_not_load_matplotlib_scipy_stats_or_pandas():
+    import subprocess
+    import sys
+    code = ("import sys, extraplus; extraplus.extrapolate([1, 2, 3, 4], [4, 3, 2.5, 2.25]); "
+            "print([m for m in ('matplotlib', 'scipy.stats', 'pandas') if m in sys.modules])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
