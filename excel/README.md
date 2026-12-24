@@ -9,19 +9,65 @@ Extraplus adds extrapolation functions to Excel on Windows:
 ```
 
 The functions work in any workbook (`.xlsx` or `.xlsm`), saved in any folder.
-You don't need Python, admin rights, or any Excel settings. Extraplus needs
-64-bit Excel.
+You don't need Python, admin rights, or any Excel settings.
 
 ## Install
 
-1. Close Excel.
-2. Unzip `extraplus-excel-vX.Y.Z.zip` (right-click > Extract All).
-3. Double-click `install.bat`. If Windows says "Windows protected your PC",
-   click **More info > Run anyway**.
-4. Wait for `SUCCESS` (a few minutes the first time), then press Enter.
+### Before you start
 
-You can delete the unzipped folder afterwards. Excel takes a few seconds
-longer to start, because the add-in loads Python with it.
+You need:
+- Windows with the desktop version of Excel. Excel for Mac and Excel in the
+  browser don't work.
+- **64-bit** Excel. To check, open Excel and go to **File > Account > About
+  Excel**: the first line ends with "64-bit" or "32-bit".
+- An internet connection during the installation.
+
+### Step 1: Download
+
+1. Open the [Releases page](https://github.com/trulyaldi/extrapolation/releases).
+2. In the newest release that has it, under **Assets**, click
+   `extraplus-excel-vX.Y.Z.zip` (X.Y.Z is the version number).
+
+Don't take "Source code (zip)" or the green **Code > Download ZIP** button:
+those don't contain the complete installer. If no release has the Excel zip,
+you can [build it yourself](#build-the-zip-yourself).
+
+### Step 2: Install
+
+1. Close all Excel windows.
+2. Right-click the zip, choose **Extract All**, then **Extract**. Don't run
+   anything from inside the zip.
+3. In the extracted folder, open the folder with `install.bat` in it and
+   double-click `install.bat`. If Windows says "Windows protected your PC",
+   click **More info > Run anyway**.
+4. A window shows the progress. The first time takes a few minutes, because it
+   downloads its own copy of Python. Wait for `SUCCESS`, then press Enter.
+
+If it says `FAILED` instead, see [Troubleshooting](#troubleshooting). You can
+delete the zip and the extracted folder afterwards.
+
+### Step 3: Check that it works
+
+1. Open Excel and a blank workbook. Excel takes a few seconds longer to start,
+   because the add-in loads Python with it.
+2. Type `=EXTRAPLUS_VERSION()` in a cell. It shows the installed version.
+3. Copy this table into cell A1:
+
+   | basis | energy |
+   |---|---|
+   | 100 | -14.66619 |
+   | 200 | -14.66674 |
+   | 300 | -14.66728 |
+   | 400 | -14.66732 |
+   | 500 | -14.66734 |
+   | 600 | -14.66734 |
+
+4. In another cell, type `=EXTRAP1(A2:A7, B2:B7)`. It shows about `-14.66734`,
+   the value extrapolated to an infinite basis.
+
+If your Excel separates arguments with semicolons, type
+`=EXTRAP1(A2:A7; B2:B7)`. If a cell shows `#NAME?`, see
+[Troubleshooting](#troubleshooting).
 
 ## Functions
 
@@ -149,7 +195,13 @@ Close Excel, then go to **Settings > Apps > Extraplus for Excel > Uninstall**.
 
 ## Troubleshooting
 
-- **"Microsoft Excel is running"**: close all Excel windows and try again.
+- **"Microsoft Excel is running"**: close all Excel windows and try again. If
+  none are visible, end `EXCEL.EXE` in Task Manager.
+- **"32-bit Office detected"**: Extraplus needs 64-bit Office. Uninstall
+  Office, install its 64-bit version, then run `install.bat` again.
+- **"PowerShell could not run files\install.ps1"**: `install.bat` was started
+  from inside the zip or without the `files` folder next to it. Use **Extract
+  All** and start it from the extracted folder.
 - **`#NAME?` in a cell**: the add-in isn't loaded. Check that **extraplus**
   (`extraplus.xll`) is ticked under **File > Options > Add-ins > Manage: Excel
   Add-ins > Go**. If it's missing, run `install.bat` again. A formula that
@@ -158,3 +210,20 @@ Close Excel, then go to **Settings > Apps > Extraplus for Excel > Uninstall**.
 - **Anything else**: run `install.bat` again, which repairs the installation.
   If that doesn't help, send me the log files `%TEMP%\extraplus-setup.log` and
   `extraplus.log` from the install folder (usually `%LOCALAPPDATA%\Extraplus`).
+
+## Build the zip yourself
+
+Only needed if you want a version that isn't on the Releases page. The build
+script runs in Linux or [WSL](https://learn.microsoft.com/windows/wsl/install)
+and needs git, Python 3.11 or newer and
+[uv](https://docs.astral.sh/uv/getting-started/installation/):
+
+```bash
+git clone https://github.com/trulyaldi/extrapolation.git
+cd extrapolation
+bash excel/build/make_release.sh
+```
+
+The script builds from the last commit and writes
+`dist/extraplus-excel-vX.Y.Z.zip`. Copy it to Windows and continue with
+[Step 2](#step-2-install).
