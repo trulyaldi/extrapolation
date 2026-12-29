@@ -15,12 +15,16 @@ pip install extraplus
 ```python
 from extraplus import extrapolate
 
-basis  = [100, 200, 300, 400, 500, 600]
-energy = [-14.66619, -14.66674, -14.66728, -14.66732, -14.66734, -14.66734]
+# ground-state energy of the beryllium atom (hartree)
+basis  = [1000, 2000, 3000, 4000, 5000, 6000]
+energy = [-14.6673531093866, -14.6673559328174, -14.6673563411321,
+          -14.6673564430009, -14.6673564779548, -14.6673564920052]
 
 result = extrapolate(basis, energy)
-print(result.value, result.uncertainty)
+print(result.value, result.uncertainty)   # about -14.6673564955 and 2.9e-09
 ```
+
+The energies come from [Be_1Se.csv](https://github.com/trulyaldi/extrapolation/blob/main/research/data/large-dataset/Be_1Se.csv).
 
 Fit every column of a table, with all three models:
 

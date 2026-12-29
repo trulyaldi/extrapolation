@@ -2,7 +2,7 @@
 
 Extraplus adds functions to Excel that extrapolate a converging calculation to an infinite basis, with an uncertainty.
 
-[Install](#install) · [Use](#use) · [Functions](#functions) · [Update or uninstall](#update-or-uninstall) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Use](#use) · [Functions](#functions) · [Update or uninstall](#update-or-uninstall)
 
 ## Install
 
@@ -19,16 +19,18 @@ To check the installation, type `=EXTRAPLUS_VERSION()` in a cell. It should show
 
 ## Use
 
+This example uses calculated ground-state energies of the beryllium atom, in hartree ([full dataset](https://github.com/trulyaldi/extrapolation/blob/main/research/data/large-dataset/Be_1Se.csv)).
+
 1. Copy this table into cell A1:
 
    | basis | energy |
    |---|---|
-   | 100 | -14.66619 |
-   | 200 | -14.66674 |
-   | 300 | -14.66728 |
-   | 400 | -14.66732 |
-   | 500 | -14.66734 |
-   | 600 | -14.66734 |
+   | 1000 | -14.6673531093866 |
+   | 2000 | -14.6673559328174 |
+   | 3000 | -14.6673563411321 |
+   | 4000 | -14.6673564430009 |
+   | 5000 | -14.6673564779548 |
+   | 6000 | -14.6673564920052 |
 
 2. In an empty cell, type:
 
@@ -36,7 +38,8 @@ To check the installation, type `=EXTRAPLUS_VERSION()` in a cell. It should show
    =EXTRAP1(A2:A7, B2:B7)
    ```
 
-The result is about **-14.667342**, the energy extrapolated to an infinite basis.
+The result is about **-14.6673564955**, the energy extrapolated to an infinite basis.
+`=UNCERTAINTY1(A2:A7, B2:B7)` gives its uncertainty, about 2.9E-09. To see all the digits, click **Home > Increase Decimal**.
 
 For your own data:
 
@@ -80,10 +83,12 @@ These have no model digit:
 Examples with the table above:
 
 ```text
-=FINITE_EXTRAP1(A2:A7, B2:B7, 800)     value expected at basis size 800
-=EXTRAP1(A2:A7, B2:B7, 8.5)            B fixed at 8.5
+=FINITE_EXTRAP1(A2:A7, B2:B7, 16000)   value expected at basis size 16000
+=EXTRAP1(A2:A7, B2:B7, 8)              B fixed at 8
 =EXTRAP1(A2:A7, B2:B7, , 5)            only the first 5 points
 ```
+
+The `FINITE_EXTRAP1` example gives -14.6673564955. The actual calculation with basis size 16000 gives -14.6673565084.
 
 **Optional arguments.** Add `b_fixed` and then `n_fit` at the end of any function with a model digit:
 
@@ -96,8 +101,8 @@ Examples with the table above:
 
 - `EXTRAP1_V` and `EXTRAP1_H` expand by themselves and **overwrite the two cells next to them**. Keep those cells empty.
 - For `EXTRAP_ALL_V`, select 3 × 3 empty cells, type the formula and press **Ctrl+Shift+Enter**.
-- 
-These two buttons and the plots have no recorded test inside Excel, so try them on a copy of your workbook first.
+
+The plots have no recorded test inside Excel, so try them on a copy of your workbook first.
 
 ## Update or uninstall
 
