@@ -96,35 +96,13 @@ Examples with the table above:
 
 - `EXTRAP1_V` and `EXTRAP1_H` expand by themselves and **overwrite the two cells next to them**. Keep those cells empty.
 - For `EXTRAP_ALL_V`, select 3 × 3 empty cells, type the formula and press **Ctrl+Shift+Enter**.
-
-**Extraplus tab on the ribbon**
-
-- **Write values** replaces finished formulas with their numbers. It saves a backup copy of the workbook first.
-- **Convert old formulas** updates workbooks made with Extraplus 0.4.0 or earlier.
-
+- 
 These two buttons and the plots have no recorded test inside Excel, so try them on a copy of your workbook first.
 
 ## Update or uninstall
 
 - **Update or repair:** close Excel and run `install.bat` from the new (or same) ZIP.
 - **Uninstall:** close Excel, then go to **Settings > Apps > Extraplus for Excel > Uninstall**.
-
-## Troubleshooting
-
-> [!WARNING]
-> Don't save a workbook whose Extraplus cells show `#NAME?`, `#REF!` or `#VALUE!`. Saving replaces your stored results with the errors.
-
-| Problem | Solution |
-|---|---|
-| `#NAME?` | Tick **extraplus** in **File > Options > Add-ins > Manage: Excel Add-ins > Go**. If it is missing, run `install.bat` again. If the formula contains `extraplus.xlam`, use **Convert old formulas**. |
-| `Error: ...` in a cell | The message says which input to correct |
-| "Microsoft Excel is running" | Close Excel, or end `EXCEL.EXE` in Task Manager |
-| "32-bit Office detected" | Install 64-bit Office |
-| "PowerShell could not run files\install.ps1" | Use **Extract All** first. Don't run `install.bat` from inside the ZIP. |
-| Warning about `PYTHONHOME` or `PYTHONPATH` | Other software set these Windows variables. If the functions don't work, remove them. |
-
-Still stuck? Open an [issue](https://github.com/trulyaldi/extrapolation/issues) with the log files `%TEMP%\extraplus-setup.log` and `%LOCALAPPDATA%\Extraplus\extraplus.log`.
-Issues are public, so remove private details such as your user name.
 
 ## Build the ZIP
 
