@@ -14,6 +14,7 @@ from ._result import Result
 from ._results import Results
 from .api import CacheInfo, cache_info, clear_cache, compare, extrapolate
 from .extrap import extraplus
+from .limit import Limit, estimate_limit
 
 try:
     __version__ = _version("extraplus")
@@ -22,5 +23,5 @@ except PackageNotFoundError:  # pragma: no cover - running from an uninstalled s
 
 __all__ = [
     "extrapolate", "compare", "Result", "Results", "extraplus",
-    "cache_info", "clear_cache", "CacheInfo", "__version__",
+    "cache_info", "clear_cache", "CacheInfo", "__version__", "Limit", "estimate_limit",
 ]

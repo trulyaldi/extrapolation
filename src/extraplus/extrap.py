@@ -61,6 +61,19 @@ class extraplus:
 
         print(f"Trend is increasing: {self.is_increasing}")
 
+    def fit_limit(self, *, model="power_law", energy_col=None, gamma=None, error_bound=None):
+        """Opt-in limit estimate in original units, independent of fit_linearized.
+
+        Energy transfer is explicit here. b_init means fixed rate. The returned
+        Limit has diagnostics and does not change the legacy results dictionary.
+        """
+        from .limit import estimate_limit
+        energy = None if energy_col is None else self._df[energy_col].to_numpy(dtype=float)
+        return estimate_limit(self._df[self.x_col].to_numpy(dtype=float),
+                              self._df[self.y_col].to_numpy(dtype=float),
+                              model=model, b_fixed=self.fixed_b, n_fit=self._n_fit,
+                              energy=energy, gamma=gamma, error_bound=error_bound)
+
     def _determine_direction(self):
         # Increasing when Kendall's tau is positive.  The sign of tau is the sign of
         # (concordant - discordant pairs), so it is computed exactly, without
@@ -586,10 +599,12 @@ class extraplus:
             sigma_model = ||r|| / ||g||,       sigma_C = max(sigma_model, sigma_num)
 
         r is the log-space misfit that no (a, B) removes, and g is the part of a unit
-        shift in C that (a, B) cannot absorb.  To first order, shifting C by sigma_model
-        adds as much misfit as is already present.  This is the Gauss-Newton error of C
-        with sqrt(SSR) in place of sqrt(SSR / dof).  Nothing is divided by sqrt(N), and
-        duplicated rows cancel.
+        shift in C that (a, B) cannot absorb.  sigma_model is the shift in C whose
+        first-order effect is as large as the misfit already present.  It is a
+        sensitivity scale, not a standard error: it has no fixed coverage.  Nor is it a
+        Gauss-Newton error, which would need r.g = 0.  C maximizes R^2 rather than
+        minimizing ||r||, so in general r.g is not zero.  Nothing is divided by sqrt(N),
+        and duplicated rows cancel.
         sigma_num is half a unit in the last decimal digit that the input carries.
         No constants are fitted, and the known limit never enters.
 

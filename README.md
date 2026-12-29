@@ -87,3 +87,24 @@ The same functions work in Excel: see the
 ## License
 
 MIT
+
+## Experimental limit estimator
+
+Use the separate estimator for a converging series with a physically plausible
+power tail. Its result is in the original units. Three points can identify a
+model-conditional limit, but cannot validate the family or estimate scatter.
+
+```python
+from extraplus import estimate_limit
+
+r = estimate_limit(basis, energy)
+print(r.value, r.status, r.flags)
+```
+
+The default here is a power law. The other two model names also work.
+To try a paired observable with an explicit physical assumption, use
+`estimate_limit(x, y, energy=E, gamma=1.0)`. This assumes that the property
+gap scales like the energy gap to the specified power. The class equivalent
+is `extraplus(df, "Basis Size", "OO").fit_limit(energy_col="Energy", gamma=1.0)`.
+No transfer occurs unless requested. See [method and evaluation](research/limit_audit/README.md).
+The existing `extrapolate`, `fit_linearized` and Excel defaults are unchanged.

@@ -25,7 +25,8 @@ RESULT_KEYS = ["value", "uncertainty", "decay_rate", "amplitude", "r2",
 
 def test_public_names():
     assert set(extraplus.__all__) == {"extrapolate", "compare", "Result", "Results", "extraplus",
-                                      "__version__", "cache_info", "clear_cache", "CacheInfo"}
+                                      "__version__", "cache_info", "clear_cache", "CacheInfo",
+                                      "estimate_limit", "Limit"}
     assert isinstance(extraplus.__version__, str) and extraplus.__version__
     assert callable(extraplus.extraplus)   # the research engine stays importable
 
